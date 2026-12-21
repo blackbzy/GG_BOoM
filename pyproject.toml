@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "focus-switch-pet"
+version = "1.0.0"
+description = "Lean open-source desktop cat pet with trainable PC+Android behavior prediction, cloud analytics sync, and plugin ecosystem"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+wallpaper = ["pillow>=10.0"]
+
+[project.scripts]
+focus-switch = "focus_switch.main:main"

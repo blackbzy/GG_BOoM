@@ -1,0 +1,71 @@
+{
+  "long_term_goals": [
+    {
+      "id": "goal_art",
+      "title": "建立稳定的绘画与创作表达能力",
+      "horizon": "长期（6~12 个月）",
+      "why": "下班后从被动消费切换为主动输出，获得真实成就感"
+    },
+    {
+      "id": "goal_reading",
+      "title": "保持持续阅读习惯，减少碎片信息焦虑",
+      "horizon": "长期（全年）",
+      "why": "让大脑在睡前降速，替代无止境的刷屏和直播"
+    },
+    {
+      "id": "goal_skill",
+      "title": "打磨个人技术/工具链项目",
+      "horizon": "中期（3~6 个月）",
+      "why": "把自己的痛点做成可持续迭代的开源小作品"
+    }
+  ],
+  "projects": [
+    {
+      "id": "proj_sketch_30",
+      "title": "速写与动态练习（30 次打卡）",
+      "goal_id": "goal_art",
+      "horizon": "short_term",
+      "completed_steps": 6,
+      "total_steps": 30,
+      "status": "active",
+      "last_touched_date": "",
+      "micro_step_tired": "只拿出画本和笔，花 2 分钟随便画 3 条轮廓线就算完成今日打卡",
+      "micro_step_normal": "找 1 张参考图，做 10 分钟基础动态速写",
+      "micro_step_high": "完成 2 张人物/场景结构速写并简短标出问题点"
+    },
+    {
+      "id": "proj_book_current",
+      "title": "读完当前在看的纸质书 / 电子书",
+      "goal_id": "goal_reading",
+      "horizon": "short_term",
+      "completed_steps": 4,
+      "total_steps": 12,
+      "status": "active",
+      "last_touched_date": "",
+      "micro_step_tired": "把手机放远一米，翻到书签页只读 1~2 页",
+      "micro_step_normal": "安静阅读 15 分钟，顺手折一页或记 1 句感受",
+      "micro_step_high": "读完一整章，用 3 句话写下核心收获"
+    },
+    {
+      "id": "proj_personal_tool",
+      "title": "个人防沉迷桌宠与插件迭代",
+      "goal_id": "goal_skill",
+      "horizon": "short_term",
+      "completed_steps": 3,
+      "total_steps": 10,
+      "status": "active",
+      "last_touched_date": "",
+      "micro_step_tired": "只打开一次复盘报告，花 2 分钟记下今天的一条行为观察",
+      "micro_step_normal": "优化 1 个规则关键词或微调任务清单",
+      "micro_step_high": "实现或联调 1 个新插件功能并跑通测试"
+    }
+  ],
+  "today_checkin": {
+    "date": "",
+    "energy_level": "normal",
+    "focus_project_ids": [],
+    "entertainment_budget": "先完成 1 个最小开头，再安心放松 30 分钟",
+    "custom_intention": "",
+    "ms_todo_imported_titles": []
+  }
+}

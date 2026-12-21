@@ -1,0 +1,262 @@
+{
+  "run_mode": "pet_train",
+  "device_id": "pc-windows",
+  "hotkey": "ctrl+alt+r",
+  "break_duration_minutes": 5,
+  "cooldown_guard_minutes": 25,
+  "overlay_mode": "wallpaper_engine",
+  "wallpaper_alpha": 0.82,
+  "wallpaper_folder": "wallpapers",
+  "emergency_unlock_phrase": "unlocknow",
+  "plugins": {
+    "dir": "plugins",
+    "enabled": [
+      "daily_planner",
+      "idea_inbox",
+      "review_planner",
+      "cloud_sync",
+      "environment_break",
+      "ai_semantic"
+    ],
+    "configs": {
+      "daily_planner": {
+        "plans_file": "plans.json",
+        "auto_prompt_on_startup": true,
+        "startup_prompt_delay_seconds": 3,
+        "ms_todo_sync": {
+          "enabled": false,
+          "token_env": "FOCUS_MS_TODO_TOKEN",
+          "max_tasks": 8
+        }
+      },
+      "idea_inbox": {
+        "notes_file": "data/notes.json",
+        "obsidian_inbox_dir": "",
+        "supabase_notes_table": "focus_notes"
+      },
+      "cloud_sync": {
+        "enabled": false,
+        "backend": "supabase",
+        "supabase_url": "",
+        "supabase_key_env": "FOCUS_SUPABASE_KEY",
+        "supabase_table": "focus_behavior_events",
+        "webhook_url": "",
+        "webhook_token_env": "FOCUS_WEBHOOK_TOKEN",
+        "sync_interval_seconds": 60,
+        "batch_size": 50,
+        "export_csv_dir": "reports/exports"
+      },
+      "review_planner": {
+        "reports_dir": "reports",
+        "open_after_generate": true
+      }
+    }
+  },
+  "kill_processes": [
+    "League of Legends.exe",
+    "LeagueClientUx.exe",
+    "VALORANT-Win64-Shipping.exe",
+    "cs2.exe",
+    "GenshinImpact.exe",
+    "StarRail.exe",
+    "dota2.exe",
+    "eldenring.exe",
+    "steam.exe",
+    "EpicGamesLauncher.exe",
+    "WeGame.exe",
+    "BilibiliLive.exe"
+  ],
+  "close_browser_on_trigger": false,
+  "browser_processes": [
+    "chrome.exe",
+    "msedge.exe",
+    "firefox.exe",
+    "brave.exe"
+  ],
+  "pet": {
+    "enabled": true,
+    "name": "小橘守护猫",
+    "hiss_probability_threshold": 0.68,
+    "suspicious_probability_threshold": 0.48,
+    "min_trend_minutes_before_hiss": 4.0,
+    "hiss_cooldown_minutes": 6.0,
+    "hiss_sound_file": "pet_assets/hiss.wav",
+    "training_log_file": "data/training_feedback.jsonl",
+    "model_weights_file": "data/model_weights.json",
+    "behavior_events_file": "data/behavior_events.jsonl",
+    "snapshot_log_interval_seconds": 30
+  },
+  "mobile_telemetry": {
+    "enabled": true,
+    "host": "0.0.0.0",
+    "port": 8765,
+    "auth_token": "focus-cat-2026",
+    "stale_seconds": 120,
+    "entertainment_apps": [
+      "twitter",
+      "com.twitter.android",
+      "x",
+      "bilibili",
+      "tv.danmaku.bili",
+      "douyin",
+      "com.ss.android.ugc.aweme",
+      "tiktok",
+      "xiaohongshu",
+      "com.xingin.xhs",
+      "weibo",
+      "com.sina.weibo",
+      "douyu",
+      "huya",
+      "twitch",
+      "tieba",
+      "zhihu",
+      "youtube",
+      "com.google.android.youtube",
+      "mihoyo",
+      "genshin",
+      "starrail",
+      "tmgp",
+      "pubg",
+      "honor of kings"
+    ],
+    "learning_apps": [
+      "weread",
+      "com.tencent.weread",
+      "微信读书",
+      "kindle",
+      "anki",
+      "obsidian",
+      "notion",
+      "duolingo",
+      "多邻国",
+      "欧路词典",
+      "百词斩",
+      "知米",
+      "kobo",
+      "koreader",
+      "procreate",
+      "ibispaint",
+      "infinite painter"
+    ]
+  },
+  "detection": {
+    "enabled": true,
+    "poll_interval_seconds": 3,
+    "addiction_trigger_minutes": 20,
+    "late_night_start_hour": 23,
+    "late_night_end_hour": 5,
+    "late_night_trigger_minutes": 12,
+    "grace_warning_seconds": 25,
+    "study_exemption_minutes": 40,
+    "passive_viewing_idle_seconds": 75,
+    "whitelist_processes": [
+      "code.exe",
+      "pycharm64.exe",
+      "idea64.exe",
+      "obsidian.exe",
+      "notion.exe",
+      "anki.exe",
+      "winword.exe",
+      "excel.exe",
+      "powerpnt.exe",
+      "acrobat.exe",
+      "sumatrapdf.exe",
+      "notepad.exe",
+      "windowsterminal.exe",
+      "clipstudiopaint.exe",
+      "photoshop.exe",
+      "krita.exe",
+      "sai2.exe",
+      "blender.exe"
+    ],
+    "blacklist_processes": [
+      "league of legends.exe",
+      "leagueclientux.exe",
+      "valorant-win64-shipping.exe",
+      "cs2.exe",
+      "genshinimpact.exe",
+      "starrail.exe",
+      "dota2.exe",
+      "eldenring.exe",
+      "wegame.exe"
+    ],
+    "graylist_processes": [
+      "chrome.exe",
+      "msedge.exe",
+      "firefox.exe",
+      "brave.exe",
+      "bilibili.exe"
+    ],
+    "blacklist_title_keywords": [
+      "直播",
+      "斗鱼",
+      "虎牙",
+      "twitch",
+      "抖音",
+      "快手",
+      "游戏实况",
+      "集锦",
+      "下饭",
+      "排位",
+      "抽卡",
+      "开箱",
+      "微博",
+      "贴吧",
+      "小红书",
+      "虎扑",
+      "nga",
+      "x.com",
+      "twitter",
+      "推特"
+    ],
+    "whitelist_title_keywords": [
+      "教程",
+      "课程",
+      "公开课",
+      "算法",
+      "文档",
+      "论文",
+      "笔记",
+      "速写",
+      "素描教程",
+      "人体结构",
+      "英语",
+      "听力",
+      "documentation",
+      "github",
+      "stackoverflow",
+      "arxiv",
+      "lecture",
+      "tutorial",
+      "course"
+    ]
+  },
+  "ai": {
+    "enabled": true,
+    "base_url": "https://api.deepseek.com/v1",
+    "api_key_env": "FOCUS_AI_API_KEY",
+    "api_key": "",
+    "model": "deepseek-chat",
+    "timeout_seconds": 12,
+    "cache_minutes": 30,
+    "min_dwell_seconds_before_ai": 45
+  },
+  "music": {
+    "enabled": true,
+    "folder": "music",
+    "volume": 65,
+    "keep_playing_in_offline_mode": true
+  },
+  "next_step_text": {
+    "output_file": "next_step.txt",
+    "open_in_background": true,
+    "editor": "notepad.exe"
+  },
+  "android_sync": {
+    "enabled": false,
+    "ntfy_server": "https://ntfy.sh",
+    "ntfy_topic": "replace-with-your-private-topic",
+    "send_on_break_start": true,
+    "send_on_micro_action_selected": true
+  }
+}

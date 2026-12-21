@@ -1,0 +1,3 @@
+如果你不用 Wallpaper Engine，可以把安静的护眼壁纸图片（.jpg / .png / .webp）放到这个文件夹里，
+并在 config.json 中把 "overlay_mode" 改为 "image"。
+（若使用 .jpg/.webp，建议安装一次 pip install pillow）

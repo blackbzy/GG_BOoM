@@ -1,0 +1,72 @@
+{
+  "custom_queue": [
+    {
+      "id": "custom_draw_today",
+      "title": "画画 · 今天的最小开头",
+      "category": "offline_creative",
+      "mode": "offline",
+      "duration_minutes": 25,
+      "first_step": "把画本摊在桌上，拿最顺手的笔，只画 3 分钟线条或起一个简单外轮廓",
+      "after_tip": "画完 3 分钟如果不想继续可以安心停下；想画就顺着画下去，手机已联动开启免打扰。",
+      "android_mode": "focus_offline",
+      "auto_screen_off_seconds": 120
+    },
+    {
+      "id": "custom_read_today",
+      "title": "阅读 · 只翻两页",
+      "category": "offline_reading",
+      "mode": "offline",
+      "duration_minutes": 25,
+      "first_step": "把手机放到伸手够不到的地方，拿起手边的书翻到书签页，只读 2 页",
+      "after_tip": "只要求读 2 页，电脑会在旁边放轻音乐伴奏，不用碰键盘鼠标。",
+      "android_mode": "focus_offline",
+      "auto_screen_off_seconds": 120
+    }
+  ],
+  "presets": [
+    {
+      "id": "offline_draw_warmup",
+      "title": "画画 · 零压力热身（离电脑）",
+      "category": "offline_creative",
+      "mode": "offline",
+      "duration_minutes": 25,
+      "first_step": "拿出纸和笔，不追求好看，花 2 分钟画眼前水杯或手掌的轮廓",
+      "after_tip": "先让手进入状态，不要想成品。电脑保持轻音乐+守护模式。",
+      "android_mode": "focus_offline",
+      "auto_screen_off_seconds": 120
+    },
+    {
+      "id": "offline_read_book",
+      "title": "阅读 · 只读 2 页（离电脑）",
+      "category": "offline_reading",
+      "mode": "offline",
+      "duration_minutes": 25,
+      "first_step": "拿起身边的书或电子书，翻到上次的进度，只读 2 页（约 3 分钟）",
+      "after_tip": "读完 2 页就算完成最小行动，愿意多读就继续。",
+      "android_mode": "focus_offline",
+      "auto_screen_off_seconds": 120
+    },
+    {
+      "id": "online_study_start",
+      "title": "学习 · 只写 3 行开头（回电脑）",
+      "category": "online_study",
+      "mode": "online",
+      "duration_minutes": 25,
+      "first_step": "在后台已打开的文本里，写下现在唯一要搞懂的 1 个问题，然后只推进 5 分钟",
+      "after_tip": "解锁后游戏与娱乐进程仍会锁定 25 分钟，放心专心做这一件小事。",
+      "android_mode": "focus_study",
+      "auto_screen_off_seconds": 0
+    },
+    {
+      "id": "offline_sleep_winddown",
+      "title": "收工 · 离开屏幕准备休息",
+      "category": "rest_sleep",
+      "mode": "sleep",
+      "duration_minutes": 15,
+      "first_step": "站起来喝半杯温水，把明天最想做的 1 件小事写在纸上，直接去洗漱",
+      "after_tip": "电脑将在 30 秒后自动熄屏，今晚不用再回到屏幕前了。",
+      "android_mode": "sleep_dnd",
+      "auto_screen_off_seconds": 30
+    }
+  ]
+}

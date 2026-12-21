@@ -1,0 +1,24 @@
+# 个人训练数据、行为日志与复盘报告（切勿提交到公开仓库！）
+data/
+reports/
+next_step.txt
+
+# 个人音乐、壁纸与音效资源
+music/*.mp3
+music/*.wav
+music/*.m4a
+wallpapers/*.jpg
+wallpapers/*.jpeg
+wallpapers/*.png
+wallpapers/*.webp
+pet_assets/*.wav
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
