@@ -73,8 +73,21 @@ jobs:
 
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
-          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+          if printf '%s' "$VPS_SSH_KEY" | grep -q "BEGIN"; then
+            printf '%s\n' "$VPS_SSH_KEY" | tr -d '\r' | sed 's/[[:space:]]*$//' > ~/.ssh/deploy_key
+          else
+            printf '%s' "$VPS_SSH_KEY" | tr -d '[:space:]' | base64 -d | tr -d '\r' > ~/.ssh/deploy_key
+            printf '\n' >> ~/.ssh/deploy_key
+          fi
           chmod 600 ~/.ssh/deploy_key
+          if ! ssh-keygen -l -f ~/.ssh/deploy_key >/dev/null 2>&1; then
+            echo "❌ VPS_SSH_KEY 无法被 OpenSSH 解析（格式诊断，不含密钥内容）："
+            echo "行数: $(wc -l < ~/.ssh/deploy_key)"
+            echo "首行前缀: $(head -n 1 ~/.ssh/deploy_key | cut -c1-35)"
+            echo "末行前缀: $(tail -n 1 ~/.ssh/deploy_key | cut -c1-35)"
+            echo "提示：请确认复制的是完整私钥（且未被终端自动折行），或把 VPS 上 'base64 -w 0 ~/.ssh/ggboom_deploy' 的单行结果填进 VPS_SSH_KEY。"
+            exit 1
+          fi
           ssh-keyscan -p "$PORT" -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
 
           # 1. 在 VPS 上拉取最新代码
