@@ -153,7 +153,8 @@ class FocusCloudServer:
                     return
                 if path == "/api/vault/tree":
                     q = (query.get("q", [""])[0] or "").strip()
-                    self._send_json(200, {"ok": True, "tree": srv.store.list_vault_tree(query=q)})
+                    sp = (query.get("space", [""])[0] or "").strip()
+                    self._send_json(200, {"ok": True, "tree": srv.store.list_vault_tree(query=q, space=sp)})
                     return
                 if path == "/api/vault/file":
                     today_arg = (query.get("today", [""])[0] or "").strip()
@@ -230,6 +231,8 @@ class FocusCloudServer:
                         title=str(data.get("title", "")),
                         note=str(data.get("note", "")),
                         due_date=str(data.get("due_date", "")),
+                        category=str(data.get("category", "未分类")),
+                        pinned=bool(data.get("pinned", False)),
                         project_id=str(data.get("project_id", "")),
                     )
                     srv.backup.schedule_debounced_backup()
@@ -260,6 +263,19 @@ class FocusCloudServer:
                 if path == "/api/backup/gdrive":
                     ok, msg = srv.backup.backup_now()
                     self._send_json(200, {"ok": ok, "message": msg, "mode": srv.backup.mode()})
+                    return
+
+                if path == "/api/vault/pin":
+                    rel_p = str(data.get("path", "")).strip()
+                    if not rel_p:
+                        self._send_json(400, {"ok": False, "error": "missing path"})
+                        return
+                    updated = srv.store.set_vault_pinned(rel_p, bool(data.get("pinned", True)))
+                    if updated is None:
+                        self._send_json(404, {"ok": False, "error": "file not found"})
+                        return
+                    srv.backup.schedule_debounced_backup()
+                    self._send_json(200, {"ok": True, "file": updated})
                     return
 
                 if path == "/api/vault/rename":
@@ -324,6 +340,8 @@ class FocusCloudServer:
                         done=bool(data["done"]) if "done" in data else None,
                         note=str(data["note"]) if "note" in data else None,
                         due_date=str(data["due_date"]) if "due_date" in data else None,
+                        category=str(data["category"]) if "category" in data else None,
+                        pinned=bool(data["pinned"]) if "pinned" in data else None,
                         project_id=str(data["project_id"]) if "project_id" in data else None,
                     )
                     if updated is None:
@@ -344,7 +362,8 @@ class FocusCloudServer:
                     if not rel_p:
                         self._send_json(400, {"ok": False, "error": "missing path"})
                         return
-                    saved = srv.store.save_vault_file(rel_p, str(data.get("content", "")))
+                    pin_arg = bool(data["pinned"]) if "pinned" in data else None
+                    saved = srv.store.save_vault_file(rel_p, str(data.get("content", "")), pinned=pin_arg)
                     srv.backup.schedule_debounced_backup()
                     self._send_json(200, {"ok": True, "file": saved})
                     return

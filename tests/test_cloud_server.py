@@ -231,6 +231,52 @@ class TestCloudServer(unittest.TestCase):
                 del_req = urllib.request.Request(del_url, headers={"Cookie": cookie}, method="DELETE")
                 with urllib.request.urlopen(del_req, timeout=3) as resp:
                     self.assertTrue(json.loads(resp.read().decode("utf-8"))["ok"])
+
+                # 4. 验证三空间分区（笔记 vs 知识库）、置顶与待办分类/置顶
+                for rel_p, body_txt in (
+                    ("笔记/普通随记.md", "普通"),
+                    ("笔记/成功罐.md", "记录成就"),
+                    ("知识库/技术/Nginx反代.md", "ssl_certificate"),
+                ):
+                    r = urllib.request.Request(
+                        f"{base}/api/vault/file",
+                        data=json.dumps({"path": rel_p, "content": body_txt}).encode("utf-8"),
+                        headers={"Content-Type": "application/json", "Cookie": cookie},
+                        method="PUT",
+                    )
+                    with urllib.request.urlopen(r, timeout=3) as resp:
+                        self.assertTrue(json.loads(resp.read().decode("utf-8"))["ok"])
+
+                pin_req = urllib.request.Request(
+                    f"{base}/api/vault/pin",
+                    data=json.dumps({"path": "笔记/成功罐.md", "pinned": True}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "Cookie": cookie},
+                    method="POST",
+                )
+                with urllib.request.urlopen(pin_req, timeout=3) as resp:
+                    self.assertTrue(json.loads(resp.read().decode("utf-8"))["file"]["pinned"])
+
+                notes_tree_req = urllib.request.Request(f"{base}/api/vault/tree?space=notes", headers={"Cookie": cookie})
+                with urllib.request.urlopen(notes_tree_req, timeout=3) as resp:
+                    nt = json.loads(resp.read().decode("utf-8"))["tree"]
+                self.assertIn("笔记", nt)
+                self.assertEqual(nt["笔记"][0]["name"], "成功罐")
+                self.assertTrue(nt["笔记"][0]["pinned"])
+                self.assertNotIn("知识库/技术", nt)
+
+                kb_tree_req = urllib.request.Request(f"{base}/api/vault/tree?space=kb", headers={"Cookie": cookie})
+                with urllib.request.urlopen(kb_tree_req, timeout=3) as resp:
+                    kt = json.loads(resp.read().decode("utf-8"))["tree"]
+                self.assertIn("知识库/技术", kt)
+                self.assertNotIn("笔记", kt)
+
+                # 待办分类 + 置顶排序验证
+                t1 = srv.store.create_todo(title="普通待办", category="日常", due_date="2026-12-23")
+                t2 = srv.store.create_todo(title="重要置顶待办", category="工作", pinned=True)
+                todos_out = srv.store.list_todos()
+                self.assertEqual(todos_out[0]["id"], t2["id"])
+                self.assertEqual(todos_out[0]["category"], "工作")
+                self.assertEqual(todos_out[1]["category"], "日常")
             finally:
                 httpd.shutdown()
                 httpd.server_close()

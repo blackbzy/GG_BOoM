@@ -65,6 +65,8 @@ class CloudStore:
                     done INTEGER NOT NULL DEFAULT 0,
                     note TEXT NOT NULL DEFAULT '',
                     due_date TEXT NOT NULL DEFAULT '',
+                    category TEXT NOT NULL DEFAULT '未分类',
+                    pinned INTEGER NOT NULL DEFAULT 0,
                     project_id TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
@@ -81,12 +83,22 @@ class CloudStore:
                 CREATE TABLE IF NOT EXISTS vault_files (
                     path TEXT PRIMARY KEY,
                     content TEXT NOT NULL DEFAULT '',
+                    pinned INTEGER NOT NULL DEFAULT 0,
                     updated_at TEXT NOT NULL,
                     deleted INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE INDEX IF NOT EXISTS idx_vault_updated ON vault_files (updated_at DESC);
                 """
             )
+            # 平滑迁移已有 SQLite 数据库（不丢失任何历史数据）
+            todo_cols = {r["name"] for r in conn.execute("PRAGMA table_info(todos)").fetchall()}
+            if "category" not in todo_cols:
+                conn.execute("ALTER TABLE todos ADD COLUMN category TEXT NOT NULL DEFAULT '未分类'")
+            if "pinned" not in todo_cols:
+                conn.execute("ALTER TABLE todos ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+            vault_cols = {r["name"] for r in conn.execute("PRAGMA table_info(vault_files)").fetchall()}
+            if "pinned" not in vault_cols:
+                conn.execute("ALTER TABLE vault_files ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
 
     # ---------------- Notes CRUD ---------------- #
     @staticmethod
@@ -186,12 +198,15 @@ class CloudStore:
     # ---------------- ToDos CRUD ---------------- #
     @staticmethod
     def _row_to_todo(row: sqlite3.Row) -> dict[str, Any]:
+        keys = set(row.keys())
         return {
             "id": row["id"],
             "title": row["title"],
             "done": bool(row["done"]),
             "note": row["note"],
             "due_date": row["due_date"],
+            "category": str(row["category"]) if "category" in keys and row["category"] else "未分类",
+            "pinned": bool(row["pinned"]) if "pinned" in keys else False,
             "project_id": row["project_id"],
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
@@ -203,7 +218,7 @@ class CloudStore:
             sql = "SELECT * FROM todos"
             if not include_deleted:
                 sql += " WHERE deleted = 0"
-            sql += " ORDER BY done ASC, updated_at DESC"
+            sql += " ORDER BY done ASC, pinned DESC, CASE WHEN due_date='' THEN 1 ELSE 0 END ASC, due_date ASC, updated_at DESC"
             return [self._row_to_todo(r) for r in conn.execute(sql).fetchall()]
 
     def create_todo(
@@ -211,19 +226,32 @@ class CloudStore:
         title: str,
         note: str = "",
         due_date: str = "",
+        category: str = "未分类",
+        pinned: bool = False,
         project_id: str = "",
         todo_id: str | None = None,
     ) -> dict[str, Any]:
         now = _now_iso()
         tid = todo_id or f"todo_{uuid.uuid4().hex[:12]}"
         clean_title = (title or "").strip() or "未命名待办"
+        clean_cat = (category or "").strip() or "未分类"
         with self._lock, self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO todos (id, title, done, note, due_date, project_id, created_at, updated_at, deleted)
-                VALUES (?, ?, 0, ?, ?, ?, ?, ?, 0)
+                INSERT INTO todos (id, title, done, note, due_date, category, pinned, project_id, created_at, updated_at, deleted)
+                VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, 0)
                 """,
-                (tid, clean_title, (note or "").strip(), (due_date or "").strip(), (project_id or "").strip(), now, now),
+                (
+                    tid,
+                    clean_title,
+                    (note or "").strip(),
+                    (due_date or "").strip(),
+                    clean_cat,
+                    1 if pinned else 0,
+                    (project_id or "").strip(),
+                    now,
+                    now,
+                ),
             )
             row = conn.execute("SELECT * FROM todos WHERE id = ?", (tid,)).fetchone()
         return self._row_to_todo(row)
@@ -235,6 +263,8 @@ class CloudStore:
         done: bool | None = None,
         note: str | None = None,
         due_date: str | None = None,
+        category: str | None = None,
+        pinned: bool | None = None,
         project_id: str | None = None,
     ) -> dict[str, Any] | None:
         now = _now_iso()
@@ -246,14 +276,16 @@ class CloudStore:
             new_done = int(bool(done)) if done is not None else cur["done"]
             new_note = note.strip() if note is not None else cur["note"]
             new_due = due_date.strip() if due_date is not None else cur["due_date"]
+            new_cat = (category.strip() or "未分类") if category is not None else (cur["category"] or "未分类")
+            new_pin = int(bool(pinned)) if pinned is not None else int(cur["pinned"])
             new_proj = project_id.strip() if project_id is not None else cur["project_id"]
             conn.execute(
                 """
                 UPDATE todos
-                SET title = ?, done = ?, note = ?, due_date = ?, project_id = ?, updated_at = ?
+                SET title = ?, done = ?, note = ?, due_date = ?, category = ?, pinned = ?, project_id = ?, updated_at = ?
                 WHERE id = ?
                 """,
-                (new_title, new_done, new_note, new_due, new_proj, now, todo_id),
+                (new_title, new_done, new_note, new_due, new_cat, new_pin, new_proj, now, todo_id),
             )
             row = conn.execute("SELECT * FROM todos WHERE id = ?", (todo_id,)).fetchone()
         return self._row_to_todo(row)
@@ -444,15 +476,25 @@ class CloudStore:
         if self.get_vault_file("待办清单/todo.md") is None:
             self.save_vault_file("待办清单/todo.md", "# 待办清单\n\n- [ ] 写下今天最重要的一件小事\n")
 
-    def list_vault_tree(self, query: str = "") -> dict[str, list[dict[str, Any]]]:
+    def list_vault_tree(self, query: str = "", space: str = "") -> dict[str, list[dict[str, Any]]]:
         self.ensure_default_vault_files()
         q = query.strip().lower()
-        tree: dict[str, list[dict[str, Any]]] = {"每日记录": [], "待办清单": [], "灵感速记": []}
+        sp = space.strip().lower()
+        tree: dict[str, list[dict[str, Any]]] = {}
         with self._lock, self._connect() as conn:
-            rows = conn.execute("SELECT path, content, updated_at FROM vault_files WHERE deleted = 0 ORDER BY updated_at DESC").fetchall()
+            rows = conn.execute(
+                "SELECT path, content, pinned, updated_at FROM vault_files WHERE deleted = 0 ORDER BY pinned DESC, updated_at DESC"
+            ).fetchall()
         for r in rows:
             path = str(r["path"])
             content = str(r["content"])
+            pinned = bool(r["pinned"])
+            top_dir = path.split("/", 1)[0] if "/" in path else "笔记"
+            is_kb = top_dir == "知识库"
+            if sp == "kb" and not is_kb:
+                continue
+            if sp == "notes" and (is_kb or top_dir == "待办清单"):
+                continue
             folder = path.rsplit("/", 1)[0] if "/" in path else "根目录"
             name = path.rsplit("/", 1)[-1].removesuffix(".md")
             if q and q not in path.lower() and q not in content.lower():
@@ -461,20 +503,32 @@ class CloudStore:
                 {
                     "path": path,
                     "folder": folder,
+                    "space": "kb" if is_kb else "notes",
                     "name": name,
+                    "pinned": pinned,
                     "updated_at": str(r["updated_at"]),
                     "preview": " ".join(content.split())[:60],
                 }
             )
-        if "每日记录" in tree:
-            tree["每日记录"].sort(key=lambda x: x["name"], reverse=True)
+        for folder, items in tree.items():
+            if folder == "每日记录":
+                items.sort(key=lambda x: (not x["pinned"], x["name"]), reverse=False)
+                # 置顶优先，其余按日期倒序
+                pinned_items = [x for x in items if x["pinned"]]
+                normal_items = sorted([x for x in items if not x["pinned"]], key=lambda x: x["name"], reverse=True)
+                tree[folder] = pinned_items + normal_items
+            else:
+                items.sort(key=lambda x: (0 if x["pinned"] else 1, "" if x["pinned"] else x["updated_at"]))
+                pinned_items = sorted([x for x in items if x["pinned"]], key=lambda x: x["updated_at"], reverse=True)
+                normal_items = sorted([x for x in items if not x["pinned"]], key=lambda x: x["updated_at"], reverse=True)
+                tree[folder] = pinned_items + normal_items
         return tree
 
     def get_vault_file(self, rel_path: str) -> dict[str, Any] | None:
         norm = self.normalize_vault_path(rel_path)
         with self._lock, self._connect() as conn:
             row = conn.execute(
-                "SELECT path, content, updated_at FROM vault_files WHERE path = ? AND deleted = 0",
+                "SELECT path, content, pinned, updated_at FROM vault_files WHERE path = ? AND deleted = 0",
                 (norm,),
             ).fetchone()
         if row is None:
@@ -484,52 +538,98 @@ class CloudStore:
         return {
             "path": norm,
             "folder": folder,
+            "space": "kb" if norm.startswith("知识库/") else "notes",
             "name": name,
             "content": str(row["content"]),
+            "pinned": bool(row["pinned"]),
             "updated_at": str(row["updated_at"]),
         }
 
-    def save_vault_file(self, rel_path: str, content: str, updated_at: str | None = None) -> dict[str, Any]:
+    def save_vault_file(
+        self,
+        rel_path: str,
+        content: str,
+        updated_at: str | None = None,
+        pinned: bool | None = None,
+    ) -> dict[str, Any]:
         norm = self.normalize_vault_path(rel_path)
         ts = updated_at or _now_iso()
         with self._lock, self._connect() as conn:
+            cur = conn.execute("SELECT pinned FROM vault_files WHERE path = ?", (norm,)).fetchone()
+            pin_val = int(bool(pinned)) if pinned is not None else (int(cur["pinned"]) if cur is not None else 0)
             conn.execute(
                 """
-                INSERT INTO vault_files (path, content, updated_at, deleted)
-                VALUES (?, ?, ?, 0)
+                INSERT INTO vault_files (path, content, pinned, updated_at, deleted)
+                VALUES (?, ?, ?, ?, 0)
                 ON CONFLICT(path) DO UPDATE SET
                     content = excluded.content,
+                    pinned = excluded.pinned,
                     updated_at = excluded.updated_at,
                     deleted = 0
                 """,
-                (norm, content, ts),
+                (norm, content, pin_val, ts),
             )
         folder = norm.rsplit("/", 1)[0] if "/" in norm else "根目录"
         name = norm.rsplit("/", 1)[-1].removesuffix(".md")
-        return {"path": norm, "folder": folder, "name": name, "content": content, "updated_at": ts}
+        return {
+            "path": norm,
+            "folder": folder,
+            "space": "kb" if norm.startswith("知识库/") else "notes",
+            "name": name,
+            "content": content,
+            "pinned": bool(pin_val),
+            "updated_at": ts,
+        }
+
+    def set_vault_pinned(self, rel_path: str, pinned: bool) -> dict[str, Any] | None:
+        norm = self.normalize_vault_path(rel_path)
+        ts = _now_iso()
+        with self._lock, self._connect() as conn:
+            res = conn.execute(
+                "UPDATE vault_files SET pinned = ?, updated_at = ? WHERE path = ? AND deleted = 0",
+                (1 if pinned else 0, ts, norm),
+            )
+            if res.rowcount == 0:
+                return None
+        return self.get_vault_file(norm)
 
     def rename_vault_file(self, old_path: str, new_path: str) -> dict[str, Any] | None:
         old_norm = self.normalize_vault_path(old_path)
         new_norm = self.normalize_vault_path(new_path)
         ts = _now_iso()
         with self._lock, self._connect() as conn:
-            cur = conn.execute("SELECT content FROM vault_files WHERE path = ? AND deleted = 0", (old_norm,)).fetchone()
+            cur = conn.execute(
+                "SELECT content, pinned FROM vault_files WHERE path = ? AND deleted = 0", (old_norm,)
+            ).fetchone()
             if cur is None:
                 return None
             content = str(cur["content"])
+            pin_val = int(cur["pinned"])
             if new_norm != old_norm:
                 conn.execute("UPDATE vault_files SET deleted = 1, updated_at = ? WHERE path = ?", (ts, old_norm))
                 conn.execute(
                     """
-                    INSERT INTO vault_files (path, content, updated_at, deleted)
-                    VALUES (?, ?, ?, 0)
-                    ON CONFLICT(path) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at, deleted = 0
+                    INSERT INTO vault_files (path, content, pinned, updated_at, deleted)
+                    VALUES (?, ?, ?, ?, 0)
+                    ON CONFLICT(path) DO UPDATE SET
+                        content = excluded.content,
+                        pinned = excluded.pinned,
+                        updated_at = excluded.updated_at,
+                        deleted = 0
                     """,
-                    (new_norm, content, ts),
+                    (new_norm, content, pin_val, ts),
                 )
         folder = new_norm.rsplit("/", 1)[0] if "/" in new_norm else "根目录"
         name = new_norm.rsplit("/", 1)[-1].removesuffix(".md")
-        return {"path": new_norm, "folder": folder, "name": name, "content": content, "updated_at": ts}
+        return {
+            "path": new_norm,
+            "folder": folder,
+            "space": "kb" if new_norm.startswith("知识库/") else "notes",
+            "name": name,
+            "content": content,
+            "pinned": bool(pin_val),
+            "updated_at": ts,
+        }
 
     def delete_vault_file(self, rel_path: str) -> bool:
         norm = self.normalize_vault_path(rel_path)
