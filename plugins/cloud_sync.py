@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import os
 import threading
@@ -93,21 +94,43 @@ class CloudSyncPlugin(FocusPlugin):
 
     @staticmethod
     def _to_cloud_row(ev: dict[str, Any]) -> dict[str, Any]:
+        ts = str(ev.get("ts", ""))
+        event_date = str(ev.get("date") or ts[:10])
+        if "hour" in ev and ev["hour"] is not None:
+            hour = int(ev["hour"])
+        else:
+            hour = int(ts[11:13]) if len(ts) >= 13 and ts[11:13].isdigit() else 0
+        proc = str(ev.get("app") or ev.get("conscious_process") or "")
+        title = str(ev.get("title") or ev.get("conscious_title") or "")[:180]
+        event_type = str(ev.get("event_type", "snapshot"))
+        event_id = str(ev.get("event_id", ""))
+        if not event_id:
+            event_id = hashlib.sha1(f"{ts}|{event_type}|{proc}|{title}".encode("utf-8")).hexdigest()[:32]
+        sec_app = str(ev.get("second_app", ""))
+        dur = ev.get("duration_s")
+        summary = str(ev.get("context_summary", ""))
+        if not summary:
+            parts = [f"app={proc}" if proc else ""]
+            if sec_app:
+                parts.append(f"second={sec_app}")
+            if dur:
+                parts.append(f"dur={dur}s")
+            summary = " | ".join(p for p in parts if p)
         return {
-            "event_id": str(ev.get("event_id", "")),
-            "ts": str(ev.get("ts", "")),
-            "event_date": str(ev.get("date", "")),
-            "hour": int(ev.get("hour", 0)),
+            "event_id": event_id,
+            "ts": ts,
+            "event_date": event_date,
+            "hour": hour,
             "device_id": str(ev.get("device_id", "pc-windows")),
-            "event_type": str(ev.get("event_type", "snapshot")),
-            "conscious_process": str(ev.get("conscious_process", "")),
-            "conscious_title": str(ev.get("conscious_title", ""))[:180],
+            "event_type": event_type,
+            "conscious_process": proc,
+            "conscious_title": title,
             "mobile_app": str(ev.get("mobile_app", "")),
             "mobile_category": str(ev.get("mobile_category", "offline")),
             "probability": float(ev.get("probability", 0.0)),
             "mood": str(ev.get("mood", "calm")),
             "feedback": str(ev.get("feedback", "")),
-            "context_summary": str(ev.get("context_summary", ""))[:300],
+            "context_summary": summary[:300],
             "reasons": ev.get("reasons", []),
             "features": ev.get("features", {}),
         }

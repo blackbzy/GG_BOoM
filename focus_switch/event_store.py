@@ -40,6 +40,28 @@ class BehaviorEventStore:
                 f.write(json.dumps(record, ensure_ascii=False) + "\n")
         return record
 
+    def append_compact(
+        self,
+        event_type: str,
+        payload: dict[str, Any],
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        """写入精简行为事件（仅保留核心与所选字段，去掉冗余键以将日体积控制在几十 KB 内）。"""
+        ts = (now or datetime.now()).isoformat(timespec="seconds")
+        record: dict[str, Any] = {
+            "ts": ts,
+            "event_type": event_type,
+        }
+        for key, value in payload.items():
+            if value is None or value == "" or value == [] or value == {}:
+                continue
+            record[key] = value
+        with self._lock:
+            self.events_path.parent.mkdir(parents=True, exist_ok=True)
+            with self.events_path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n")
+        return record
+
     def read_all(self) -> list[dict[str, Any]]:
         if not self.events_path.exists():
             return []
@@ -55,7 +77,11 @@ class BehaviorEventStore:
         return rows
 
     def read_by_dates(self, date_prefix_set: set[str]) -> list[dict[str, Any]]:
-        return [r for r in self.read_all() if str(r.get("date", "")) in date_prefix_set]
+        return [
+            r
+            for r in self.read_all()
+            if (str(r.get("date") or str(r.get("ts", ""))[:10])) in date_prefix_set
+        ]
 
     def read_from_offset(self, line_offset: int) -> tuple[list[dict[str, Any]], int]:
         """按行游标增量读取未同步事件，返回 (新事件列表, 最新总行数)。"""

@@ -254,13 +254,17 @@ def is_mouse_button_pressed() -> bool:
     return bool((user32.GetAsyncKeyState(0x01) & 0x8000) or (user32.GetAsyncKeyState(0x02) & 0x8000))
 
 
-def list_visible_windows(exclude_titles: set[str] | None = None) -> list[ActiveWindow]:
-    """枚举当前屏幕上所有未最小化的可见顶层窗口（捕捉副屏/分屏直播或视频）。"""
+def list_visible_windows(
+    exclude_titles: set[str] | None = None,
+    max_windows: int = 0,
+) -> list[ActiveWindow]:
+    """枚举当前屏幕上未最小化的可见顶层窗口；传入 max_windows 时达到上限立即停止以降低开销。"""
     if not IS_WINDOWS:
         return []
     _ensure_win32_types()
     user32 = ctypes.windll.user32
     excluded = exclude_titles or set()
+    ignored_shell_titles = {"Program Manager", "Windows Input Experience"}
     windows: list[ActiveWindow] = []
 
     EnumWindowsProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
@@ -274,8 +278,15 @@ def list_visible_windows(exclude_titles: set[str] | None = None) -> list[ActiveW
         if length <= 0:
             return True
         info = _inspect_hwnd(int(hwnd))
-        if info.title and info.title not in excluded and info.process_name:
+        if (
+            info.title
+            and info.title not in excluded
+            and info.title not in ignored_shell_titles
+            and info.process_name
+        ):
             windows.append(info)
+            if max_windows > 0 and len(windows) >= max_windows:
+                return False
         return True
 
     try:

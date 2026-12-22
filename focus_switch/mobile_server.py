@@ -51,13 +51,13 @@ MOBILE_WEB_HTML = """<!doctype html>
 </head>
 <body>
 <div class="tabs">
-  <div class="tab active" id="t-notes" onclick="switchTab('notes')">💡 灵感速记 → Obsidian</div>
+  <div class="tab active" id="t-notes" onclick="switchTab('notes')">💡 灵感速记</div>
   <div class="tab" id="t-plans" onclick="switchTab('plans')">🧭 今日预期 & 项目/ToDo</div>
 </div>
 <div class="wrap">
   <div id="p-notes" class="panel active">
     <div class="card">
-      <input id="note-title" placeholder="输入或修改灵感标题（保存后自动同步 Obsidian 文件名）">
+      <input id="note-title" placeholder="输入或修改灵感标题（留空则自动取首行）">
       <textarea id="note-content" style="margin-top:8px;" placeholder="直接记录此刻的灵感、表达碎片、待整理想法..."></textarea>
       <div class="row">
         <select id="note-proj" style="flex:1;min-width:140px;"><option value="">（可选）关联短期项目</option></select>

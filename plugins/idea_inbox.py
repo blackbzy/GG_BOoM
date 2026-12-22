@@ -15,6 +15,7 @@ from typing import Callable
 
 from focus_switch.notes_store import NotesRepository
 from focus_switch.plugin_sdk import FocusPlugin, PluginContext, PluginMenuItem
+from focus_switch.vps_sync import sync_with_vps
 
 
 class IdeaInboxPlugin(FocusPlugin):
@@ -53,6 +54,29 @@ class IdeaInboxPlugin(FocusPlugin):
     def sync_cloud_notes(self, silent: bool = False) -> tuple[bool, str]:
         if not self.ctx or not self.repo:
             return False, "插件未初始化"
+
+        # 优先使用自有 VPS 验签双向同步（同步灵感 + ToDo + 项目进度）
+        vps_url = str(self.ctx.plugin_config.get("vps_url", "")).strip()
+        if vps_url:
+            secret_env = str(self.ctx.plugin_config.get("vps_secret_env", "FOCUS_CLOUD_API_SECRET")).strip()
+            api_secret = (
+                str(self.ctx.plugin_config.get("vps_secret", "")).strip()
+                or os.environ.get(secret_env, "").strip()
+            )
+            todos_file = self.ctx.config.resolve_path(str(self.ctx.plugin_config.get("todos_file", "data/todos.json")))
+            daily_cfg = self.ctx.config.plugin_configs.get("daily_planner", {})
+            plans_file = self.ctx.config.resolve_path(str(daily_cfg.get("plans_file", "plans.json")))
+            ok, msg = sync_with_vps(
+                vps_url=vps_url,
+                api_secret=api_secret,
+                notes_repo=self.repo,
+                todos_path=todos_file,
+                plans_path=plans_file,
+            )
+            if not silent:
+                self.ctx.show_toast(f"☁️ {msg}")
+            return ok, msg
+
         cloud_cfg = self.ctx.config.plugin_configs.get("cloud_sync", {})
         supabase_url = str(
             self.ctx.plugin_config.get("supabase_url") or cloud_cfg.get("supabase_url", "")
@@ -89,17 +113,17 @@ class IdeaInboxPlugin(FocusPlugin):
     def get_menu_items(self) -> list[PluginMenuItem]:
         return [
             PluginMenuItem(
-                label="💡 灵感速记 (→ Obsidian)",
+                label="💡 灵感速记",
                 callback=self._open_notes_tab,
             ),
             PluginMenuItem(
-                label="🔄 同步全部灵感到 Obsidian",
-                callback=lambda: self.sync_to_obsidian(),
-            ),
-            PluginMenuItem(
-                label="☁️ 多端同步灵感笔记",
+                label="☁️ 多端同步灵感与 ToDo",
                 callback=lambda: threading.Thread(
                     target=self.sync_cloud_notes, kwargs={"silent": False}, daemon=True
                 ).start(),
+            ),
+            PluginMenuItem(
+                label="📤 按需导出灵感到 Obsidian",
+                callback=lambda: self.sync_to_obsidian(),
             ),
         ]

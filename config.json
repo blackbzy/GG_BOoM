@@ -8,15 +8,13 @@
   "wallpaper_alpha": 0.82,
   "wallpaper_folder": "wallpapers",
   "emergency_unlock_phrase": "unlocknow",
+  "vault_dir": "vault",
+  "cloud_sync_url": "",
+  "cloud_sync_secret_env": "FOCUS_CLOUD_API_SECRET",
   "plugins": {
     "dir": "plugins",
     "enabled": [
-      "daily_planner",
-      "idea_inbox",
-      "review_planner",
-      "cloud_sync",
-      "environment_break",
-      "ai_semantic"
+      "environment_break"
     ],
     "configs": {
       "daily_planner": {
@@ -31,6 +29,9 @@
       },
       "idea_inbox": {
         "notes_file": "data/notes.json",
+        "todos_file": "data/todos.json",
+        "vps_url": "",
+        "vps_secret_env": "FOCUS_CLOUD_API_SECRET",
         "obsidian_inbox_dir": "",
         "supabase_notes_table": "focus_notes"
       },
@@ -49,6 +50,9 @@
       "review_planner": {
         "reports_dir": "reports",
         "open_after_generate": true
+      },
+      "cat_companion": {
+        "state_file": "data/cat_companion.json"
       }
     }
   },
@@ -81,13 +85,19 @@
     "min_trend_minutes_before_hiss": 4.0,
     "hiss_cooldown_minutes": 6.0,
     "hiss_sound_file": "pet_assets/hiss.wav",
+    "sprites_dir": "pet_assets/sprites",
     "training_log_file": "data/training_feedback.jsonl",
     "model_weights_file": "data/model_weights.json",
     "behavior_events_file": "data/behavior_events.jsonl",
-    "snapshot_log_interval_seconds": 30
+    "snapshot_log_interval_seconds": 60,
+    "compact_event_log": true,
+    "record_on_change_only": true,
+    "max_title_length": 40,
+    "include_second_app": true,
+    "snapshot_max_flush_seconds": 1800
   },
   "mobile_telemetry": {
-    "enabled": true,
+    "enabled": false,
     "host": "0.0.0.0",
     "port": 8765,
     "auth_token": "focus-cat-2026",
@@ -140,8 +150,10 @@
     ]
   },
   "detection": {
-    "enabled": true,
-    "poll_interval_seconds": 3,
+    "enabled": false,
+    "poll_interval_seconds": 10,
+    "lightweight_mode": true,
+    "max_visible_windows": 2,
     "addiction_trigger_minutes": 20,
     "late_night_start_hour": 23,
     "late_night_end_hour": 5,

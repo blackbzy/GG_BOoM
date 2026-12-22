@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import queue
 import threading
 import time
@@ -24,6 +25,9 @@ from .fusion_trainer import FusionPrediction, HybridFusionEngine, OnlineFusionLe
 from .mobile_server import MobileTelemetryServer, MobileTelemetryStore
 from .pet_ui import DesktopCatPet
 from .plugin_sdk import PluginContext, PluginManager
+from .vault_store import MarkdownVault
+from .vault_ui import VaultExplorerWindow
+from .vps_sync import sync_vault_with_vps
 
 
 class FocusSwitchApp:
@@ -34,6 +38,8 @@ class FocusSwitchApp:
         self.tasks_path = tasks_path
         self.cfg: AppConfig = load_config(config_path)
         self.data_dir = self.cfg.resolve_path("data")
+        self.vault = MarkdownVault(self.cfg.resolve_path(self.cfg.vault_dir))
+        self._vault_window: VaultExplorerWindow | None = None
 
         self.event_store = BehaviorEventStore(
             self.cfg.resolve_path(self.cfg.pet.behavior_events_file),
@@ -66,7 +72,10 @@ class FocusSwitchApp:
             ignore_titles={DesktopCatPet.PET_TITLE, self.cfg.pet.name},
         )
         self._latest_zone: win_bridge.ConsciousZoneSnapshot | None = None
+        self._latest_second_app: str = ""
         self._zone_lock = threading.Lock()
+        self._segment_lock = threading.Lock()
+        self._pending_segment: dict[str, object] | None = None
 
         self.mobile_store = MobileTelemetryStore(self.cfg.mobile_telemetry)
         self.mobile_server = MobileTelemetryServer(
@@ -100,6 +109,11 @@ class FocusSwitchApp:
                 hide_pet=self._pause_for_plugin_ui,
                 restore_pet=self._resume_after_plugin_ui,
                 show_toast=lambda text: self._pet.show_toast(text) if self._pet else self._log(text),
+                trigger_pet_happy=lambda text="": (
+                    self._pet.root.after(0, lambda: self._pet.set_happy(text))  # type: ignore[union-attr]
+                    if self._pet
+                    else self._log(text)
+                ),
                 reset_fusion_state=self.fusion.reset_after_break,
                 get_training_stats=self.learner.get_stats,
             )
@@ -160,15 +174,23 @@ class FocusSwitchApp:
 
         with self._zone_lock:
             zone = self._latest_zone
+            second_app = self._latest_second_app
 
         if zone and zone.conscious_window.process_name:
-            op_txt = "活跃操作中" if zone.is_actively_operating else "静止/被动观看"
-            conscious_txt = (
-                f"{zone.conscious_window.process_name} — {zone.conscious_window.title[:40] or '无标题'}\n"
-                f"最近 25 秒鼠标移动 {zone.mouse_moves} 次 / 点击 {zone.mouse_clicks} 次（{op_txt}）"
-            )
+            if self.cfg.detection.lightweight_mode:
+                sec_part = f" | 分窗：{second_app}" if second_app else ""
+                conscious_txt = (
+                    f"{zone.conscious_window.process_name} — {zone.conscious_window.title[:40] or '无标题'}\n"
+                    f"轻量监测（每 {self.cfg.detection.poll_interval_seconds} 秒检查一次）{sec_part}"
+                )
+            else:
+                op_txt = "活跃操作中" if zone.is_actively_operating else "静止/被动观看"
+                conscious_txt = (
+                    f"{zone.conscious_window.process_name} — {zone.conscious_window.title[:40] or '无标题'}\n"
+                    f"最近 25 秒鼠标移动 {zone.mouse_moves} 次 / 点击 {zone.mouse_clicks} 次（{op_txt}）"
+                )
         else:
-            conscious_txt = "正在采集鼠标意识活动区..."
+            conscious_txt = "等待首次窗口采样..."
 
         if mob.is_fresh and mob.screen_on:
             mobile_txt = f"在线 · 前台 App：{mob.app_name or mob.package_name}（分类：{mob.category}，心跳 {self.mobile_store.total_heartbeats}）"
@@ -216,7 +238,35 @@ class FocusSwitchApp:
             "endpoint": endpoint_txt,
         }
 
-    def _record_event(self, event_type: str, pred: FusionPrediction, feedback: str = "") -> dict:
+    def _record_event(
+        self,
+        event_type: str,
+        pred: FusionPrediction,
+        feedback: str = "",
+        duration_s: int | None = None,
+        second_app: str | None = None,
+        recorded_at: datetime | None = None,
+    ) -> dict:
+        if self.cfg.pet.compact_event_log:
+            max_title = max(10, self.cfg.pet.max_title_length)
+            title = (pred.conscious_title or "").strip()[:max_title]
+            sec = second_app if second_app is not None else self._latest_second_app
+            payload: dict[str, object] = {
+                "app": pred.conscious_process,
+                "duration_s": int(duration_s) if duration_s and duration_s > 0 else None,
+                "title": title,
+                "second_app": sec if self.cfg.pet.include_second_app and sec else "",
+                "probability": round(pred.probability, 3),
+                "mood": pred.mood,
+                "feedback": feedback,
+            }
+            if event_type in ("hiss", "feedback"):
+                payload["reasons"] = pred.reasons
+                payload["features"] = {k: round(v, 4) for k, v in pred.features.items() if abs(v) > 1e-4}
+            rec = self.event_store.append_compact(event_type, payload, now=recorded_at)
+            self.plugin_manager.emit_behavior_event(rec)
+            return rec
+
         mob = self.mobile_store.get_current()
         payload = {
             "conscious_process": pred.conscious_process,
@@ -230,9 +280,61 @@ class FocusSwitchApp:
             "reasons": pred.reasons,
             "features": {k: round(v, 4) for k, v in pred.features.items() if abs(v) > 1e-4},
         }
-        rec = self.event_store.append(event_type, payload)
+        rec = self.event_store.append(event_type, payload, now=recorded_at)
         self.plugin_manager.emit_behavior_event(rec)
         return rec
+
+    def _track_snapshot_segment(self, pred: FusionPrediction, second_app: str, elapsed_s: float) -> None:
+        """变化驱动记录：同一应用/标题/分窗/情绪停留期间只累计 duration_s，切换时再落盘 1 行。"""
+        max_title = max(10, self.cfg.pet.max_title_length)
+        title_key = (pred.conscious_title or "").strip()[:max_title]
+        sec_key = second_app if self.cfg.pet.include_second_app else ""
+        key = (pred.conscious_process, title_key, sec_key, pred.mood)
+        max_flush = max(60, self.cfg.pet.snapshot_max_flush_seconds)
+
+        to_flush: dict[str, object] | None = None
+        now_dt = datetime.now()
+        with self._segment_lock:
+            seg = self._pending_segment
+            if seg is not None and seg["key"] == key and float(seg["duration_s"]) < max_flush:
+                seg["duration_s"] = float(seg["duration_s"]) + max(1.0, elapsed_s)
+                if pred.probability >= float(seg["max_prob"]):
+                    seg["max_prob"] = pred.probability
+                    seg["pred"] = pred
+                return
+
+            if seg is not None:
+                to_flush = seg
+            self._pending_segment = {
+                "key": key,
+                "started_at": now_dt,
+                "duration_s": max(1.0, elapsed_s),
+                "max_prob": pred.probability,
+                "pred": pred,
+                "second_app": sec_key,
+            }
+
+        if to_flush is not None:
+            self._record_event(
+                "snapshot",
+                to_flush["pred"],  # type: ignore[arg-type]
+                duration_s=int(round(float(to_flush["duration_s"]))),
+                second_app=str(to_flush["second_app"]),
+                recorded_at=to_flush["started_at"],  # type: ignore[arg-type]
+            )
+
+    def _flush_pending_snapshot(self) -> None:
+        with self._segment_lock:
+            seg = self._pending_segment
+            self._pending_segment = None
+        if seg is not None:
+            self._record_event(
+                "snapshot",
+                seg["pred"],  # type: ignore[arg-type]
+                duration_s=int(round(float(seg["duration_s"]))),
+                second_app=str(seg["second_app"]),
+                recorded_at=seg["started_at"],  # type: ignore[arg-type]
+            )
 
     def _conscious_sampler_loop(self) -> None:
         while not self._stop_event.is_set():
@@ -248,20 +350,58 @@ class FocusSwitchApp:
     def _fusion_monitor_loop(self) -> None:
         interval = max(2, self.cfg.detection.poll_interval_seconds)
         exclude_titles = {DesktopCatPet.PET_TITLE, self.cfg.pet.name}
+        last_tick_ts = time.time()
         while not self._stop_event.is_set():
             if self.cfg.detection.enabled and not self._paused_monitoring.is_set():
                 try:
-                    with self._zone_lock:
-                        zone = self._latest_zone
-                    if zone is None:
-                        zone = self.zone_tracker.sample_live()
+                    now_ts = time.time()
+                    elapsed_s = max(1.0, min(interval * 3.0, now_ts - last_tick_ts))
+                    last_tick_ts = now_ts
+                    idle = win_bridge.get_idle_seconds()
+                    second_app = ""
+
+                    if self.cfg.detection.lightweight_mode:
+                        fg = win_bridge.get_active_window()
+                        with self._zone_lock:
+                            prev_zone = self._latest_zone
+                        if (not fg.process_name or fg.title in exclude_titles) and prev_zone is not None:
+                            fg = prev_zone.conscious_window
+                        vis_wins = win_bridge.list_visible_windows(
+                            exclude_titles=exclude_titles,
+                            max_windows=max(1, self.cfg.detection.max_visible_windows),
+                        )
+                        for w in vis_wins:
+                            if w.hwnd != fg.hwnd and w.process_name and w.process_name != fg.process_name:
+                                second_app = w.process_name
+                                break
+                        zone = win_bridge.ConsciousZoneSnapshot(
+                            conscious_window=fg,
+                            foreground_window=fg,
+                            mouse_moves=0,
+                            mouse_clicks=0,
+                            is_actively_operating=(idle < 60.0),
+                        )
                         with self._zone_lock:
                             self._latest_zone = zone
+                            self._latest_second_app = second_app
+                        bg_procs: set[str] = set()
+                    else:
+                        with self._zone_lock:
+                            zone = self._latest_zone
+                        if zone is None:
+                            zone = self.zone_tracker.sample_live()
+                            with self._zone_lock:
+                                self._latest_zone = zone
+                        bg_procs = win_bridge.list_running_processes()
+                        vis_wins = win_bridge.list_visible_windows(exclude_titles=exclude_titles)
+                        for w in vis_wins:
+                            if w.hwnd != zone.conscious_window.hwnd and w.process_name != zone.conscious_window.process_name:
+                                second_app = w.process_name
+                                break
+                        with self._zone_lock:
+                            self._latest_second_app = second_app
 
-                    bg_procs = win_bridge.list_running_processes()
-                    vis_wins = win_bridge.list_visible_windows(exclude_titles=exclude_titles)
                     mob_state = self.mobile_store.get_current()
-                    idle = win_bridge.get_idle_seconds()
 
                     pred = self.fusion.evaluate(
                         conscious_zone=zone,
@@ -272,17 +412,18 @@ class FocusSwitchApp:
                     )
                     self.plugin_manager.emit_prediction(pred)
 
-                    # 定期落盘结构化行为快照（用于复盘与云端数据分析）
-                    now_ts = time.time()
-                    if (now_ts - self._last_snapshot_log_ts) >= max(
+                    # 结构化行为快照落盘（默认变化时合并停留秒数，把日体积控制在几十 KB 内）
+                    if self.cfg.pet.record_on_change_only:
+                        self._track_snapshot_segment(pred, second_app, elapsed_s)
+                    elif (now_ts - self._last_snapshot_log_ts) >= max(
                         10, self.cfg.pet.snapshot_log_interval_seconds
                     ):
                         self._last_snapshot_log_ts = now_ts
-                        self._record_event("snapshot", pred)
+                        self._record_event("snapshot", pred, duration_s=int(round(elapsed_s)), second_app=second_app)
 
                     self._events.put(("pet_update", pred))
                     if pred.should_hiss:
-                        self._record_event("hiss", pred)
+                        self._record_event("hiss", pred, second_app=second_app)
                         self.plugin_manager.emit_hiss(pred)
                         self._events.put(("pet_hiss", pred))
                 except Exception as exc:
@@ -322,6 +463,23 @@ class FocusSwitchApp:
             trend_minutes=5.2,
         )
 
+    def _sync_vault_cloud(self) -> tuple[bool, str]:
+        idea_cfg = self.cfg.plugin_configs.get("idea_inbox", {})
+        vps_url = self.cfg.cloud_sync_url or str(idea_cfg.get("vps_url", "")).strip()
+        secret_env = self.cfg.cloud_sync_secret_env or str(idea_cfg.get("vps_secret_env", "FOCUS_CLOUD_API_SECRET"))
+        secret = str(idea_cfg.get("vps_secret", "")).strip() or os.environ.get(secret_env, "").strip()
+        return sync_vault_with_vps(vps_url=vps_url, api_secret=secret, vault=self.vault)
+
+    def open_vault_window(self, standalone: bool = False) -> None:
+        master = None if standalone else (self._pet.root if self._pet else None)
+        if self._vault_window is None or standalone:
+            self._vault_window = VaultExplorerWindow(
+                vault=self.vault,
+                master=master,
+                on_sync=self._sync_vault_cloud,
+            )
+        self._vault_window.open()
+
     def _start_background_services(self) -> None:
         self._hotkey_listener = win_bridge.GlobalHotkeyListener(self.cfg.hotkey, self._on_hotkey)
         if self._hotkey_listener.start():
@@ -329,20 +487,26 @@ class FocusSwitchApp:
 
         if self.mobile_server.start():
             self._log(
-                f"Android 遥测服务已启动：POST {self.mobile_server.endpoint_url()} "
-                f"(X-Focus-Token: {self.cfg.mobile_telemetry.auth_token})"
+                f"局域网辅助服务已启动：{self.mobile_server.mobile_notes_url()}"
             )
 
-        self._sampler_thread = threading.Thread(
-            target=self._conscious_sampler_loop, daemon=True, name="ConsciousZoneSampler"
-        )
-        self._sampler_thread.start()
-
         if self.cfg.detection.enabled:
+            if not self.cfg.detection.lightweight_mode:
+                self._sampler_thread = threading.Thread(
+                    target=self._conscious_sampler_loop, daemon=True, name="ConsciousZoneSampler"
+                )
+                self._sampler_thread.start()
+            else:
+                self._log(
+                    f"已启用轻量监测模式：每 {self.cfg.detection.poll_interval_seconds} 秒检测前台与分窗"
+                    f"（最多 {self.cfg.detection.max_visible_windows} 窗，变化时才写盘）"
+                )
             self._monitor_thread = threading.Thread(
                 target=self._fusion_monitor_loop, daemon=True, name="FusionMonitor"
             )
             self._monitor_thread.start()
+        else:
+            self._log("极简专注模式：自动行为预测已关闭（单击桌边小猫自选倒计时，双击打开每日记录 & ToDo）")
 
     def run_pet_mode(self, test_hiss_immediately: bool = False) -> None:
         self.load_plugins()
@@ -381,6 +545,8 @@ class FocusSwitchApp:
             plugin_menu_items=self.plugin_manager.collect_menu_items(),
             post_accurate_actions=self.plugin_manager.collect_post_accurate_actions(),
             hiss_hints_provider=self.plugin_manager.collect_hiss_hints,
+            on_timer_freeze=lambda reason: self.plugin_manager.dispatch_hotkey(reason),
+            on_open_vault=lambda: self.open_vault_window(standalone=False),
         )
         self._pet = pet
         if test_hiss_immediately:
@@ -388,11 +554,12 @@ class FocusSwitchApp:
         else:
             pet.root.after(300, self.plugin_manager.emit_pet_ready)
 
-        self._log("精简桌面守护猫已上线（右键可调用已安装的预期管理/复盘/云端同步/休息遮障插件）。")
+        self._log("精简桌面猫已上线：单击选倒计时、双击开每日记录/ToDo、Ctrl+Alt+R 立刻冻结遮障。")
         pet.run()
 
     def shutdown(self) -> None:
         self._stop_event.set()
+        self._flush_pending_snapshot()
         if self._hotkey_listener:
             self._hotkey_listener.stop()
         self.mobile_server.stop()
@@ -405,6 +572,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config", type=Path, default=default_root / "config.json")
     parser.add_argument("--tasks", type=Path, default=default_root / "tasks.json")
     parser.add_argument("--test-hiss", action="store_true", help="启动桌宠并立即模拟一次猫哈气训练")
+    parser.add_argument("--vault", action="store_true", help="直接打开本地 Obsidian 风格每日记录与 ToDo 窗口")
     parser.add_argument("--checkin", action="store_true", help="打开「今日预期 & 项目/ToDo」与灵感双 Tab 窗口")
     parser.add_argument("--notes", action="store_true", help="直接打开「灵感速记 → Obsidian」标签页")
     parser.add_argument("--trigger-now", action="store_true", help="直接调用 environment_break 插件切换环境")
@@ -425,6 +593,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     app = FocusSwitchApp(args.config, args.tasks)
+    if args.vault:
+        app.open_vault_window(standalone=True)
+        app.shutdown()
+        return 0
+
     if args.checkin or args.notes:
         app.load_plugins()
         plugin = app.plugin_manager.get("daily_planner")

@@ -18,10 +18,16 @@ class PetConfig:
     min_trend_minutes_before_hiss: float = 4.0
     hiss_cooldown_minutes: float = 6.0
     hiss_sound_file: str = "pet_assets/hiss.wav"
+    sprites_dir: str = "pet_assets/sprites"
     training_log_file: str = "data/training_feedback.jsonl"
     model_weights_file: str = "data/model_weights.json"
     behavior_events_file: str = "data/behavior_events.jsonl"
     snapshot_log_interval_seconds: int = 30
+    compact_event_log: bool = True
+    record_on_change_only: bool = True
+    max_title_length: int = 40
+    include_second_app: bool = True
+    snapshot_max_flush_seconds: int = 1800
 
 
 @dataclass
@@ -38,7 +44,9 @@ class MobileTelemetryConfig:
 @dataclass
 class DetectionConfig:
     enabled: bool = True
-    poll_interval_seconds: int = 3
+    poll_interval_seconds: int = 10
+    lightweight_mode: bool = True
+    max_visible_windows: int = 2
     addiction_trigger_minutes: float = 20.0
     late_night_start_hour: int = 23
     late_night_end_hour: int = 5
@@ -112,6 +120,9 @@ class AppConfig:
     close_browser_on_trigger: bool = False
     browser_processes: list[str] = field(default_factory=list)
     plugins_dir: str = "plugins"
+    vault_dir: str = "vault"
+    cloud_sync_url: str = ""
+    cloud_sync_secret_env: str = "FOCUS_CLOUD_API_SECRET"
     enabled_plugins: list[str] = field(
         default_factory=lambda: ["review_planner", "cloud_sync", "environment_break", "ai_semantic"]
     )
@@ -163,10 +174,16 @@ def load_config(config_path: str | Path) -> AppConfig:
         min_trend_minutes_before_hiss=float(pet_raw.get("min_trend_minutes_before_hiss", 4.0)),
         hiss_cooldown_minutes=float(pet_raw.get("hiss_cooldown_minutes", 6.0)),
         hiss_sound_file=str(pet_raw.get("hiss_sound_file", "pet_assets/hiss.wav")),
+        sprites_dir=str(pet_raw.get("sprites_dir", "pet_assets/sprites")),
         training_log_file=str(pet_raw.get("training_log_file", "data/training_feedback.jsonl")),
         model_weights_file=str(pet_raw.get("model_weights_file", "data/model_weights.json")),
         behavior_events_file=str(pet_raw.get("behavior_events_file", "data/behavior_events.jsonl")),
         snapshot_log_interval_seconds=int(pet_raw.get("snapshot_log_interval_seconds", 30)),
+        compact_event_log=bool(pet_raw.get("compact_event_log", True)),
+        record_on_change_only=bool(pet_raw.get("record_on_change_only", True)),
+        max_title_length=max(10, int(pet_raw.get("max_title_length", 40))),
+        include_second_app=bool(pet_raw.get("include_second_app", True)),
+        snapshot_max_flush_seconds=max(60, int(pet_raw.get("snapshot_max_flush_seconds", 1800))),
     )
 
     mob_raw = raw.get("mobile_telemetry", {})
@@ -183,7 +200,9 @@ def load_config(config_path: str | Path) -> AppConfig:
     det_raw = raw.get("detection", {})
     detection = DetectionConfig(
         enabled=bool(det_raw.get("enabled", True)),
-        poll_interval_seconds=int(det_raw.get("poll_interval_seconds", 3)),
+        poll_interval_seconds=int(det_raw.get("poll_interval_seconds", 10)),
+        lightweight_mode=bool(det_raw.get("lightweight_mode", True)),
+        max_visible_windows=max(1, int(det_raw.get("max_visible_windows", 2))),
         addiction_trigger_minutes=float(det_raw.get("addiction_trigger_minutes", 20.0)),
         late_night_start_hour=int(det_raw.get("late_night_start_hour", 23)),
         late_night_end_hour=int(det_raw.get("late_night_end_hour", 5)),
@@ -258,6 +277,9 @@ def load_config(config_path: str | Path) -> AppConfig:
         close_browser_on_trigger=bool(raw.get("close_browser_on_trigger", False)),
         browser_processes=list(raw.get("browser_processes", [])),
         plugins_dir=str(plugins_raw.get("dir", "plugins")),
+        vault_dir=str(raw.get("vault_dir", "vault")),
+        cloud_sync_url=str(raw.get("cloud_sync_url", "")).strip(),
+        cloud_sync_secret_env=str(raw.get("cloud_sync_secret_env", "FOCUS_CLOUD_API_SECRET")).strip(),
         enabled_plugins=enabled_plugins,
         plugin_configs=plugin_configs,
         pet=pet,

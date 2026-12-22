@@ -1,0 +1,15 @@
+[Unit]
+Description=Focus Cloud Notes & ToDo Sync Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/gg_boom
+EnvironmentFile=/opt/gg_boom/.env.cloud
+ExecStart=/usr/bin/python3 -m cloud_server --host 127.0.0.1 --port 8787 --data-dir /opt/gg_boom/cloud_data
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

@@ -78,8 +78,8 @@ class TestFocusSwitch(unittest.TestCase):
     def test_config_and_tasks_load(self) -> None:
         self.assertEqual(self.cfg.run_mode, "pet_train")
         self.assertEqual(self.cfg.hotkey, "ctrl+alt+r")
-        self.assertIn("review_planner", self.cfg.enabled_plugins)
-        self.assertIn("cloud_sync", self.cfg.enabled_plugins)
+        self.assertEqual(self.cfg.vault_dir, "vault")
+        self.assertFalse(self.cfg.detection.enabled)
         self.assertIn("environment_break", self.cfg.enabled_plugins)
         self.assertGreaterEqual(len(self.custom_queue), 2)
         self.assertGreaterEqual(len(self.presets), 4)
@@ -510,6 +510,126 @@ class TestFocusSwitch(unittest.TestCase):
         time.sleep(0.15)
         guard.stop()
         self.assertGreaterEqual(len(hits), 1)
+
+    def test_lightweight_compact_change_only_logging(self) -> None:
+        from focus_switch.fusion_trainer import FusionPrediction
+        from focus_switch.main import FocusSwitchApp
+
+        self.assertEqual(self.cfg.detection.poll_interval_seconds, 10)
+        self.assertTrue(self.cfg.detection.lightweight_mode)
+        self.assertEqual(self.cfg.detection.max_visible_windows, 2)
+        self.assertTrue(self.cfg.pet.compact_event_log)
+        self.assertTrue(self.cfg.pet.record_on_change_only)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cfg_copy = json.loads((self.root / "config.json").read_text(encoding="utf-8"))
+            cfg_copy["pet"]["behavior_events_file"] = str(tmp_path / "events.jsonl")
+            cfg_copy["pet"]["training_log_file"] = str(tmp_path / "train.jsonl")
+            cfg_copy["pet"]["model_weights_file"] = str(tmp_path / "weights.json")
+            cfg_path = tmp_path / "config.json"
+            cfg_path.write_text(json.dumps(cfg_copy, ensure_ascii=False), encoding="utf-8")
+
+            app = FocusSwitchApp(cfg_path, self.root / "tasks.json")
+            long_title = "这是一个非常非常长的浏览器标签页标题用来验证超过四十字符会被自动截断保持数据集轻量"
+            p1 = FusionPrediction(
+                probability=0.22,
+                mood="calm",
+                should_hiss=False,
+                reasons=["常规状态"],
+                features={"pc_learning": 1.0},
+                context_summary="PC=code.exe",
+                conscious_process="code.exe",
+                conscious_title=long_title,
+                mobile_app="",
+                trend_minutes=0.0,
+            )
+            p2 = FusionPrediction(
+                probability=0.81,
+                mood="hiss",
+                should_hiss=True,
+                reasons=["娱乐窗口持续"],
+                features={"pc_addiction": 1.0},
+                context_summary="PC=chrome.exe",
+                conscious_process="chrome.exe",
+                conscious_title="直播间",
+                mobile_app="",
+                trend_minutes=5.0,
+            )
+
+            # 同一状态连续 3 次（共 30s）不写盘，切应用才合并落盘 1 行
+            app._track_snapshot_segment(p1, "chrome.exe", 10.0)
+            app._track_snapshot_segment(p1, "chrome.exe", 10.0)
+            app._track_snapshot_segment(p1, "chrome.exe", 10.0)
+            self.assertEqual(len(app.event_store.read_all()), 0)
+
+            app._track_snapshot_segment(p2, "", 10.0)
+            app._record_event("hiss", p2, second_app="")
+            app._flush_pending_snapshot()
+
+            lines = (tmp_path / "events.jsonl").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 3)
+            snap1 = json.loads(lines[0])
+            hiss_ev = json.loads(lines[1])
+            snap2 = json.loads(lines[2])
+
+            self.assertEqual(snap1["app"], "code.exe")
+            self.assertEqual(snap1["duration_s"], 30)
+            self.assertEqual(snap1["second_app"], "chrome.exe")
+            self.assertLessEqual(len(snap1["title"]), 40)
+            self.assertNotIn("reasons", snap1)
+            self.assertNotIn("features", snap1)
+            self.assertNotIn("context_summary", snap1)
+            self.assertLess(len(lines[0].encode("utf-8")), 300)
+
+            # hiss 事件保留 reasons 与 features
+            self.assertEqual(hiss_ev["event_type"], "hiss")
+            self.assertIn("reasons", hiss_ev)
+            self.assertIn("features", hiss_ev)
+            self.assertEqual(snap2["app"], "chrome.exe")
+            self.assertEqual(snap2["duration_s"], 10)
+
+    def test_cat_companion_desktop_plugin_zero_anxiety_and_restraint_rewards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            pm = PluginManager(self.root / "plugins")
+            loaded = pm.discover_and_load(
+                ["cat_companion"],
+                lambda pid: PluginContext(
+                    config=self.cfg,
+                    base_dir=self.root,
+                    data_dir=tmp_path / "data",
+                    plugin_config={"state_file": str(tmp_path / "cat_companion.json")},
+                ),
+            )
+            self.assertEqual(len(loaded), 1)
+            comp = pm.get("cat_companion")
+            assert comp is not None and comp.store is not None  # type: ignore[attr-defined]
+
+            # 挠后脑勺 + 挠下巴 + 干杯：正向增长并解锁回忆碎片
+            st1, msg1, ok1 = comp.store.interact("scratch_head")  # type: ignore[attr-defined]
+            self.assertTrue(ok1)
+            self.assertGreater(st1.bond_points, 5)
+            self.assertIn("硬硬的后脑勺与仰头享受", st1.unlocked_moments)
+
+            st2, _msg2, ok2 = comp.store.interact("scratch_chin")  # type: ignore[attr-defined]
+            self.assertTrue(ok2)
+            self.assertIn("非常配合地抬起下巴", st2.unlocked_moments)
+
+            # 模拟克制自己（完成脱离环境 + 25 分钟稳定专注快照）自动奖励小鱼干与阳光
+            fish_before = st2.fish_treats
+            pm.emit_behavior_event({"event_type": "break_session", "app": "steam.exe"})
+            pm.emit_behavior_event({"event_type": "snapshot", "probability": 0.2, "duration_s": 1500})
+            st3 = comp.store.load()  # type: ignore[attr-defined]
+            self.assertEqual(st3.fish_treats, fish_before + 3)
+            self.assertGreaterEqual(st3.sunlight_minutes, 25.0)
+
+            # 干杯纪念与关联视频路径持久化
+            comp.store.update_memory(media_path="E:/videos/cat.mp4")  # type: ignore[attr-defined]
+            st4, _msg4, ok4 = comp.store.interact("cheers")  # type: ignore[attr-defined]
+            self.assertTrue(ok4)
+            self.assertEqual(st4.memory_media_path, "E:/videos/cat.mp4")
+            self.assertIn("想放弃时的那声干杯", st4.unlocked_moments)
 
 
 if __name__ == "__main__":

@@ -50,6 +50,7 @@ class PluginContext:
     hide_pet: Callable[[], None] = field(default=lambda: None)
     restore_pet: Callable[[], None] = field(default=lambda: None)
     show_toast: Callable[[str], None] = field(default=lambda _t: None)
+    trigger_pet_happy: Callable[[str], None] = field(default=lambda _t="": None)
     reset_fusion_state: Callable[[], None] = field(default=lambda: None)
     get_training_stats: Callable[[], TrainingStats | None] = field(default=lambda: None)
 

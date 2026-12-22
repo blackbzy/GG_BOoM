@@ -54,12 +54,14 @@ class ReviewPlannerPlugin(FocusPlugin):
         hisses = [r for r in rows if r.get("event_type") == "hiss"]
         feedbacks = [r for r in rows if r.get("event_type") == "feedback"]
 
-        interval_min = max(5, self.ctx.config.pet.snapshot_log_interval_seconds) / 60.0
-        total_min = len(snapshots) * interval_min
+        default_sec = max(5, self.ctx.config.pet.snapshot_log_interval_seconds)
+        total_min = sum(float(s.get("duration_s", default_sec)) for s in snapshots) / 60.0
         high_risk_snaps = [
             s for s in snapshots if float(s.get("probability", 0.0)) >= self.ctx.config.pet.hiss_probability_threshold
         ]
         calm_snaps = [s for s in snapshots if float(s.get("probability", 0.0)) <= 0.35]
+        calm_min = sum(float(s.get("duration_s", default_sec)) for s in calm_snaps) / 60.0
+        high_risk_min = sum(float(s.get("duration_s", default_sec)) for s in high_risk_snaps) / 60.0
 
         acc_fb = [f for f in feedbacks if f.get("feedback") == "accurate"]
         inacc_fb = [f for f in feedbacks if f.get("feedback") == "inaccurate"]
@@ -67,23 +69,32 @@ class ReviewPlannerPlugin(FocusPlugin):
         decisive = len(acc_fb) + len(inacc_fb)
         precision_str = f"{(len(acc_fb) / decisive) * 100:.1f}%" if decisive else "暂无足够反馈"
 
+        def _row_hour(row: dict[str, Any]) -> int:
+            if "hour" in row and row["hour"] is not None:
+                return int(row["hour"])
+            ts_str = str(row.get("ts", ""))
+            return int(ts_str[11:13]) if len(ts_str) >= 13 and ts_str[11:13].isdigit() else 0
+
         # 按小时聚合风险与哈气次数
         hour_probs: dict[int, list[float]] = defaultdict(list)
         hour_hisses: Counter[int] = Counter()
         for s in snapshots:
-            hour_probs[int(s.get("hour", 0))].append(float(s.get("probability", 0.0)))
+            hour_probs[_row_hour(s)].append(float(s.get("probability", 0.0)))
         for h in hisses:
-            hour_hisses[int(h.get("hour", 0))] += 1
+            hour_hisses[_row_hour(h)] += 1
 
-        # 统计高频诱因组合（PC 意识区 + 手机前景 App）
+        # 统计高频诱因组合（PC 意识区 + 分窗/手机前景 App）
         combo_counter: Counter[str] = Counter()
         cross_screen_hits = 0
         for ev in hisses + acc_fb:
-            proc = str(ev.get("conscious_process") or "桌面")
+            proc = str(ev.get("app") or ev.get("conscious_process") or "桌面")
+            sec = str(ev.get("second_app") or "")
             mob = str(ev.get("mobile_app") or "")
             if mob:
                 cross_screen_hits += 1
                 combo = f"PC `{proc}` + 手机 `{mob}`"
+            elif sec:
+                combo = f"PC `{proc}` + 分窗 `{sec}`"
             else:
                 combo = f"PC `{proc}`"
             combo_counter[combo] += 1
@@ -131,8 +142,8 @@ class ReviewPlannerPlugin(FocusPlugin):
             "",
             "## 1. 核心数据概览",
             f"- 监测采样时长：约 **{total_min:.1f} 分钟**（共 {len(snapshots)} 条行为快照）",
-            f"- 稳定专注/低风险时段：约 **{len(calm_snaps) * interval_min:.1f} 分钟**",
-            f"- 高危娱乐/沉迷趋势时段：约 **{len(high_risk_snaps) * interval_min:.1f} 分钟**",
+            f"- 稳定专注/低风险时段：约 **{calm_min:.1f} 分钟**",
+            f"- 高危娱乐/沉迷趋势时段：约 **{high_risk_min:.1f} 分钟**",
             f"- 桌宠猫哈气提醒：**{len(hisses)} 次**",
             f"- 训练反馈统计：准 **{len(acc_fb)}** / 不准（实为学习）**{len(inacc_fb)}** / 短暂放松 **{len(neu_fb)}** | 预测准确率：**{precision_str}**",
             "",

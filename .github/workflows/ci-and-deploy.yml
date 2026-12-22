@@ -1,0 +1,120 @@
+name: CI & Deploy Focus Cloud to VPS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Unit Tests (Python 3.11)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Ensure tkinter available for plugin imports
+        run: |
+          python -c "import tkinter" 2>/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq python3-tk)
+
+      - name: Run full test suite
+        run: python -m unittest discover -s tests -v
+
+  deploy-vps:
+    name: Deploy Focus Cloud to VPS
+    needs: test
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check VPS Secrets
+        id: check
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          if [ -z "$VPS_HOST" ] || [ -z "$VPS_USER" ] || [ -z "$VPS_SSH_KEY" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "未检测到 VPS_HOST / VPS_USER / VPS_SSH_KEY，跳过自动部署（配置仓库 Secrets 后再次推送或手动触发即可）。"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy code & env secrets to VPS over SSH
+        if: steps.check.outputs.ready == 'true'
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_APP_DIR: ${{ secrets.VPS_APP_DIR }}
+          REPO_URL: https://github.com/${{ github.repository }}.git
+          # 以下为应用运行时环境变量（全部存放在 GitHub Repository Secrets，切勿明文写入仓库）
+          FOCUS_CLOUD_PASSWORD_HASH: ${{ secrets.FOCUS_CLOUD_PASSWORD_HASH }}
+          FOCUS_CLOUD_PASSWORD: ${{ secrets.FOCUS_CLOUD_PASSWORD }}
+          FOCUS_CLOUD_API_SECRET: ${{ secrets.FOCUS_CLOUD_API_SECRET }}
+          FOCUS_CLOUD_SESSION_DAYS: ${{ secrets.FOCUS_CLOUD_SESSION_DAYS }}
+          FOCUS_GDRIVE_RCLONE_REMOTE: ${{ secrets.FOCUS_GDRIVE_RCLONE_REMOTE }}
+          FOCUS_GDRIVE_CLIENT_ID: ${{ secrets.FOCUS_GDRIVE_CLIENT_ID }}
+          FOCUS_GDRIVE_CLIENT_SECRET: ${{ secrets.FOCUS_GDRIVE_CLIENT_SECRET }}
+          FOCUS_GDRIVE_REFRESH_TOKEN: ${{ secrets.FOCUS_GDRIVE_REFRESH_TOKEN }}
+          FOCUS_GDRIVE_FOLDER_ID: ${{ secrets.FOCUS_GDRIVE_FOLDER_ID }}
+        run: |
+          set -euo pipefail
+          PORT="${VPS_PORT:-22}"
+          APP_DIR="${VPS_APP_DIR:-/opt/gg_boom}"
+
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "$PORT" -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+
+          # 1. 在 VPS 上拉取最新代码
+          ssh -i ~/.ssh/deploy_key -p "$PORT" -o StrictHostKeyChecking=accept-new "${VPS_USER}@${VPS_HOST}" \
+            "mkdir -p '$APP_DIR' && if [ -d '$APP_DIR/.git' ]; then cd '$APP_DIR' && git fetch origin main && git reset --hard origin/main; else git clone '$REPO_URL' '$APP_DIR'; fi"
+
+          # 2. 若在 GitHub Secrets 中配置了密码或 API 密钥，则安全写入 $APP_DIR/.env.cloud (600 权限)
+          if [ -n "${FOCUS_CLOUD_PASSWORD_HASH}${FOCUS_CLOUD_PASSWORD}${FOCUS_CLOUD_API_SECRET}" ]; then
+            umask 077
+            : > /tmp/focus-cloud.env
+            append_env() {
+              local key="$1"
+              local val="$2"
+              if [ -n "$val" ]; then
+                printf '%s=%s\n' "$key" "$val" >> /tmp/focus-cloud.env
+              fi
+            }
+            append_env "FOCUS_CLOUD_PASSWORD_HASH" "$FOCUS_CLOUD_PASSWORD_HASH"
+            append_env "FOCUS_CLOUD_PASSWORD" "$FOCUS_CLOUD_PASSWORD"
+            append_env "FOCUS_CLOUD_API_SECRET" "$FOCUS_CLOUD_API_SECRET"
+            append_env "FOCUS_CLOUD_SESSION_DAYS" "${FOCUS_CLOUD_SESSION_DAYS:-14}"
+            append_env "FOCUS_GDRIVE_RCLONE_REMOTE" "$FOCUS_GDRIVE_RCLONE_REMOTE"
+            append_env "FOCUS_GDRIVE_CLIENT_ID" "$FOCUS_GDRIVE_CLIENT_ID"
+            append_env "FOCUS_GDRIVE_CLIENT_SECRET" "$FOCUS_GDRIVE_CLIENT_SECRET"
+            append_env "FOCUS_GDRIVE_REFRESH_TOKEN" "$FOCUS_GDRIVE_REFRESH_TOKEN"
+            append_env "FOCUS_GDRIVE_FOLDER_ID" "$FOCUS_GDRIVE_FOLDER_ID"
+
+            scp -i ~/.ssh/deploy_key -P "$PORT" /tmp/focus-cloud.env "${VPS_USER}@${VPS_HOST}:${APP_DIR}/.env.cloud"
+            rm -f /tmp/focus-cloud.env
+          fi
+
+          # 3. 重启 systemd 服务并做健康检查
+          ssh -i ~/.ssh/deploy_key -p "$PORT" "${VPS_USER}@${VPS_HOST}" "
+            chmod 600 '$APP_DIR/.env.cloud' 2>/dev/null || true
+            if systemctl list-unit-files | grep -q '^focus-cloud.service'; then
+              sudo -n systemctl restart focus-cloud || systemctl restart focus-cloud
+              sleep 1
+              curl -fsS http://127.0.0.1:8787/api/health
+              echo ''
+            else
+              echo '提示：尚未安装 focus-cloud.service，请按 deploy/README_VPS.md 执行一次 systemd 注册。'
+            fi
+          "

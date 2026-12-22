@@ -1,7 +1,11 @@
 # 个人训练数据、行为日志与复盘报告（切勿提交到公开仓库！）
 data/
+vault/
+cloud_data/
 reports/
 next_step.txt
+.env
+.env.*
 
 # 个人音乐、壁纸与音效资源
 music/*.mp3
